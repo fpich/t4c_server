@@ -278,3 +278,50 @@ octet par octet sur les étapes 25 (création), 13 (entrée monde), 46 (chat).
 - 17 handlers stub pour opcodes non décodés (10,16,17,28,31,33,34,36,54,58,71,72,74,77,85,86,93)
 - 8 tests, 188 tests OK total
 
+## Session 2026-11-08 — Suite (étape 37)
+
+### Étape 37 complétée — 10 handlers C2S décodés par désassemblage RE
+Désassemblage de « T4C Server.exe » (dumps dans /tmp/stub_handlers, REPORT_lotB/lotC)
+pour trancher les formats filaires des opcodes restants.
+
+**Handlers décodés** (décodage strict + log, aucun envoi S2C tant que la
+sémantique serveur n'est pas confirmée par trace réelle) :
+
+| Opcode | Adresse RE | Format filaire (big-endian) |
+|---|---|---|
+| 28 | 0x47F680 | u16 len1 + string1, u32 réservé, u16 len2 + string2 |
+| 36 | 0x480820 | u32 + u16 + u16 (8 octets fixes) |
+| 54 | 0x482150 | u16, u16, u32, u16 count ; si count≠0 : count×u32 + u32 sentinelle |
+| 58 | 0x482EE0 | 6× u8 (flags catégories) |
+| 71 | 0x483CA0 | u32 + u16 + u16 |
+| 72 | 0x483EC0 | u16 seul |
+| 74 | 0x481B00 | u16 N + N× u8 (blob) |
+| 85 | 0x484700 | u32 + u32 |
+| 86 | 0x481DC0 | u16 N + N× u8 + u8 flag |
+| 93 | 0x484DF0 | u32 seul |
+
+**Arbitrage clé** : `0x486150` est un **writer** (append S2C), pas une lecture
+wire — les « strings maxLen 54/70/71/73 » des rapports lotB/lotC pour 54/71/72
+sont des appends, pas des lectures filaires. Lectures wire calibrées :
+`0x4863F0`=read_u32, `0x4864B0`=read_u16, `0x486540`=read_u8. Boundaries
+tranchées : op85 = 2×u32 uniquement (u32 @0x484843 = fonction adjacente),
+op93 = 1×u32 uniquement (u32 @0x484F38 = fonction adjacente).
+
+**Stubs restants** (7) : 10/16/17 (pas de lecture wire, fonctions complexes),
+31/33 (0x486150 = writer, aucune lecture wire), 34 (délégation vtable),
+77 (stub vide dans le binaire original).
+
+### Fichiers modifiés
+- `t4c/handlers.py` — 10 nouveaux handlers (`handle_op28` … `handle_op93`),
+  enregistrement dans `PacketDispatcher`, `UNKNOWN_C2S_OPCODES` réduit à 7
+- `tests/test_step36_missing_handlers.py` — count stub 17 → 7, docstring ajustée
+- `tests/test_step37_decoded_c2s.py` — nouveau : routage des 10 opcodes +
+  cas bien formés / malformés / garbage par opcode
+
+### Statut actuel
+- **216 tests OK** (188 précédents + 28 nouveaux étape 37)
+- Revue dev-review : **GO**, sans blocage ni point majeur
+- 77 handlers C2S enregistrés (60 réels + 10 décodés étape 37 + 7 stubs)
+- Prochaine priorité : confirmer la sémantique des 10 opcodes décodés par
+  traces client réelles (port 11677), puis enrichir les handlers correspondants
+

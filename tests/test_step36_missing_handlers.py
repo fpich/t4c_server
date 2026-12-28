@@ -3,8 +3,8 @@
 Couvre :
 - C2S 24 (ATTACK_RANGE) : attaque à distance
 - C2S 38 (RETURN_TO_MENU) : retour au menu
-- Handlers stub pour les opcodes non décodés (10, 16, 17, 28, 31, 33, 34, 36,
-  54, 58, 71, 72, 74, 77, 85, 86, 93)
+- Handlers stub pour les opcodes non décodés (10, 16, 17, 31, 33, 34, 77 après
+  l'étape 37 ; 28/36/54/58/71/72/74/85/86/93 ont été décodés)
 """
 
 import unittest
@@ -119,8 +119,8 @@ class TestUnknownPacketStubs(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(result, f"opcode {op} non géré")
 
     async def test_unknown_opcodes_count(self):
-        """Vérifie le nombre d'opcodes stub enregistrés."""
-        self.assertEqual(len(UNKNOWN_C2S_OPCODES), 17)
+        """Vérifie le nombre d'opcodes stub enregistrés (7 après étape 37)."""
+        self.assertEqual(len(UNKNOWN_C2S_OPCODES), 7)
 
 
 class TestDispatcherCoverage(unittest.IsolatedAsyncioTestCase):

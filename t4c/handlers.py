@@ -104,6 +104,18 @@ class PacketDispatcher:
         self.register(35, handle_npc_name_request)
         self.register(PacketID.RETURN_TO_MENU, handle_return_to_menu)
         self.register(PacketID.ATTACK_RANGE, handle_attack_range)
+        # Étape 37 : opcodes dont le format filaire est confirmé (RE) ;
+        # décodage strict + log, sémantique serveur à confirmer par trace.
+        self.register(28, handle_op28)
+        self.register(36, handle_op36)
+        self.register(54, handle_op54)
+        self.register(58, handle_op58)
+        self.register(71, handle_op71)
+        self.register(72, handle_op72)
+        self.register(74, handle_op74)
+        self.register(85, handle_op85)
+        self.register(86, handle_op86)
+        self.register(93, handle_op93)
         # Handlers stub pour les paquets C2S identifiés RE mais non décodés
         for op in UNKNOWN_C2S_OPCODES:
             self.register(op, handle_unknown_packet)
@@ -2264,12 +2276,263 @@ async def handle_attack_range(
 
 
 # -----------------------------------------------------------------------------
+# Étape 37 : opcodes C2S dont le format filaire est confirmé par désassemblage
+# de « T4C Server.exe » (dumps dans /tmp/stub_handlers, REPORT_lotB/lotC).
+# La sémantique serveur de plusieurs opcodes reste hypothétique : ces handlers
+# décodent strictement le corps et loguent les champs, sans envoi S2C tant que
+# la sémantique n'est pas confirmée par une trace réelle.
+# Rappel calibration : 0x4863F0=read_u32, 0x4864B0=read_u16, 0x486540=read_u8 ;
+# 0x486150 est un WRITER (append S2C), pas une lecture wire — les « strings »
+# des rapports lotB/lotC pour 54/71/72 sont des appends, pas des lectures.
+# -----------------------------------------------------------------------------
+
+
+async def handle_op28(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 28 C2S (@0x47F680) : deux chaînes préfixées + u32 réservé.
+
+    Corps (désassemblage, big-endian) : u16 len1 + len1×u8 (string1),
+    u32 réservé (jamais utilisé côté original), u16 len2 + len2×u8 (string2).
+    Hypothèse : famille whisper / talk privé (garde d'erreur interne 0x1C03).
+    Sémantique non confirmée : décodage + log uniquement.
+    """
+    reader = PacketReader(packet.body)
+    try:
+        string1 = reader.read_bytes(reader.read_u16()).decode(
+            "cp1252", errors="replace"
+        )
+        reserved = reader.read_u32()
+        string2 = reader.read_bytes(reader.read_u16()).decode(
+            "cp1252", errors="replace"
+        )
+    except T4CProtocolError as exc:
+        log.warning("requête 28 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info(
+        "C2S 28 (talk privé ?) de %s : string1=%r réservé=%d string2=%r",
+        session.address, string1[:40], reserved, string2[:40],
+    )
+
+
+async def handle_op36(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 36 C2S (@0x480820) : corps fixe de 8 octets.
+
+    Corps : u32 + u16 + u16. Hypothèse : ABORT / CANCEL d'une action en
+    cours. Sémantique non confirmée : décodage + log uniquement.
+    """
+    reader = PacketReader(packet.body)
+    try:
+        field_a = reader.read_u32()
+        field_b = reader.read_u16()
+        field_c = reader.read_u16()
+    except T4CProtocolError as exc:
+        log.warning("requête 36 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info(
+        "C2S 36 (abort/cancel ?) de %s : a=%d b=%d c=%d",
+        session.address, field_a, field_b, field_c,
+    )
+
+
+async def handle_op54(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 54 C2S (@0x482150) : requête sur une liste d'entités.
+
+    Corps : u16 cléA, u16 cléB, u32 id, u16 count ; si count ≠ 0 :
+    u32 × count puis u32 sentinelle (malloc(count*4) côté original).
+    La logique serveur (find 0x471EC0, struct 0x4B1DB0) n'est pas
+    reproduite : décodage + log uniquement.
+    """
+    reader = PacketReader(packet.body)
+    try:
+        key_a = reader.read_u16()
+        key_b = reader.read_u16()
+        entity_id = reader.read_u32()
+        count = reader.read_u16()
+        ids: list[int] = []
+        sentinel: int | None = None
+        if count:
+            ids = [reader.read_u32() for _ in range(count)]
+            sentinel = reader.read_u32()
+    except T4CProtocolError as exc:
+        log.warning("requête 54 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info(
+        "C2S 54 de %s : cléA=%d cléB=%d id=%d count=%d ids=%s sentinel=%s",
+        session.address, key_a, key_b, entity_id, count,
+        ids[:8], sentinel,
+    )
+
+
+async def handle_op58(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 58 C2S (@0x482EE0) : six octets de flags multi-catégories.
+
+    Corps : 6× u8 (le 4e est lu puis jeté côté original ; les autres
+    pilotent des catégories via 0x438FD0). Sémantique non confirmée :
+    décodage + log uniquement.
+    """
+    reader = PacketReader(packet.body)
+    try:
+        flags = [reader.read_u8() for _ in range(6)]
+    except T4CProtocolError as exc:
+        log.warning("requête 58 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info("C2S 58 (flags catégories) de %s : %s", session.address, flags)
+
+
+async def handle_op71(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 71 C2S (@0x483CA0) : lookup entité + champs de mise à jour.
+
+    Corps filaire : u32 clé, u16, u16 (lectures @0x483CEE/0x483CF9/0x483D04).
+    Les deux « strings » du désassemblage (maxLen 70/71) sont des appends S2C
+    (writer 0x486150, ecx = buffer local), pas des lectures wire.
+    Sémantique non confirmée : décodage + log uniquement.
+    """
+    reader = PacketReader(packet.body)
+    try:
+        search_key = reader.read_u32()
+        field_b = reader.read_u16()
+        field_c = reader.read_u16()
+    except T4CProtocolError as exc:
+        log.warning("requête 71 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info(
+        "C2S 71 (lookup entité) de %s : clé=%d b=%d c=%d",
+        session.address, search_key, field_b, field_c,
+    )
+
+
+async def handle_op72(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 72 C2S (@0x483EC0) : u16 mode, gateé par l'état de session.
+
+    Corps filaire : u16 seul (lecture @0x483EFA ; les « strings » du
+    désassemblage sont des appends S2C via writer 0x486150). Gate original :
+    champ session ≠ 0 → skip silencieux. Sémantique non confirmée :
+    décodage + log uniquement.
+    """
+    reader = PacketReader(packet.body)
+    try:
+        mode = reader.read_u16()
+    except T4CProtocolError as exc:
+        log.warning("requête 72 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info("C2S 72 (mode ?) de %s : mode=%d", session.address, mode)
+
+
+async def handle_op74(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 74 C2S (@0x481B00) : blob binaire à longueur préfixée.
+
+    Corps : u16 N puis N× u8 (copie malloc(N+1) NUL-terminée côté original,
+    puis transformation via imports IAT — non requise pour le décodage).
+    """
+    reader = PacketReader(packet.body)
+    try:
+        size = reader.read_u16()
+        blob = reader.read_bytes(size)
+    except T4CProtocolError as exc:
+        log.warning("requête 74 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info(
+        "C2S 74 (blob) de %s : %d octet(s) %s…",
+        session.address, len(blob), blob[:8].hex(),
+    )
+
+
+async def handle_op85(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 85 C2S (@0x484700) : commande double-id sur le sous-objet session.
+
+    Corps : u32 (@0x484735) puis u32 (@0x484740) ; appel original
+    0x420A00(session->0x20, a, b, 0). La lecture u32 @0x484843 appartient
+    à la fonction adjacente (prologue SEH @0x484810), pas à ce handler.
+    Sémantique non confirmée : décodage + log uniquement.
+    """
+    reader = PacketReader(packet.body)
+    try:
+        field_a = reader.read_u32()
+        field_b = reader.read_u32()
+    except T4CProtocolError as exc:
+        log.warning("requête 85 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info(
+        "C2S 85 (double-id) de %s : a=%d b=%d",
+        session.address, field_a, field_b,
+    )
+
+
+async def handle_op86(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 86 C2S (@0x481DC0) : blob + octet de mode (famille 74).
+
+    Corps : u16 N (@0x481DF3), N× u8 (@0x481E20), u8 flag (@0x481E32).
+    """
+    reader = PacketReader(packet.body)
+    try:
+        size = reader.read_u16()
+        blob = reader.read_bytes(size)
+        flag = reader.read_u8()
+    except T4CProtocolError as exc:
+        log.warning("requête 86 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info(
+        "C2S 86 (blob+flag) de %s : %d octet(s) flag=%d",
+        session.address, len(blob), flag,
+    )
+
+
+async def handle_op93(
+    server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
+) -> None:
+    """Requête 93 C2S (@0x484DF0) : commande u32 simple (toggle/select par id).
+
+    Corps : u32 unique (@0x484E2A) ; appel original 0x421410(session->0x20, id).
+    La lecture u32 @0x484F38 appartient à la fonction adjacente (prologue
+    @0x484EF0), pas à ce handler. Sémantique non confirmée : décodage + log.
+    """
+    reader = PacketReader(packet.body)
+    try:
+        value = reader.read_u32()
+    except T4CProtocolError as exc:
+        log.warning("requête 93 malformée de %s : %s", session.address, exc)
+        return
+    _ensure_consumed(reader, packet.packet_id)
+    log.info("C2S 93 (select ?) de %s : valeur=%d", session.address, value)
+
+
+# -----------------------------------------------------------------------------
 # Handlers stub pour les paquets C2S identifiés RE mais non encore décodés.
 # Chaque handler loggue la réception et sera enrichi au fur et à mesure des
 # captures client / analyses binaires.
 # -----------------------------------------------------------------------------
 
-UNKNOWN_C2S_OPCODES = (10, 16, 17, 28, 31, 33, 34, 36, 54, 58, 71, 72, 74, 77, 85, 86, 93)
+# Étape 37 : 28/36/54/58/71/72/74/85/86/93 ont été décodés (désassemblage).
+# Rests à rapporté : 10/16/17 (pas de lecture wire, fonctions complexes),
+# 31/33 (0x486150 = writer, aucune lecture wire), 34 (délégation vtable),
+# 77 (stub vide dans le binaire original).
+UNKNOWN_C2S_OPCODES = (10, 16, 17, 31, 33, 34, 77)
 
 
 async def handle_unknown_packet(

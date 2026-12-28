@@ -325,3 +325,27 @@ op93 = 1×u32 uniquement (u32 @0x484F38 = fonction adjacente).
 - Prochaine priorité : confirmer la sémantique des 10 opcodes décodés par
   traces client réelles (port 11677), puis enrichir les handlers correspondants
 
+
+## Session 2026-12-28 — Validation E2E client réel (Wine + vision)
+
+**Contexte** : client T4C 1.25 Fr réel sous Wine (Xvfb :99, bureau virtuel
+640x480), piloté via captures d'écran + xdotool ; serveur Python sur 11677.
+
+**Bug trouvé et corrigé (`t4c/server.py`)** : deadlock après le 91 quand la
+session expire et que le client se reconnecte depuis le même port UDP — le
+serveur reset `next_send_sequence` à 0, les nouveaux paquets SAFE collisionnaient
+avec des seq déjà ACK-és, le client dédupliquait par seq et renvoyait l'ACK de
+l'ancien paquet. Correctif : `_tx_seq_memory` (dict addr → (seq, ts), TTL 600 s)
+reprise à la création d'une nouvelle session.
+
+**Validation E2E (traces serveur + vision)** :
+- 66 MOTD → réponse + ACK ; bouton « Jouer » → « Entrer » (MOTD reçu par le client)
+- 91 QUERY_PATCH_SERVER_INFO → réponse + ACK, seq TX continus (0→1→2→3)
+- 14 REGISTER_ACCOUNT « Guest » → auth accepté, état AUTHENTICATED
+- 99 AUTHENTICATE_SERVER_VERSION client=125 attendu=125 acceptée
+- Le handshake complet 66→91→14→99 est désormais validé de bout en bout avec le
+  client réel ; le blocage restant est côté client Wine/llvmpipe (OOM D3D sur
+  allocation texture ~46-58 Mo après l'auth, heap corruption) — non protocolaire.
+
+**Tests** : `tests/test_tx_seq_memory.py` ajouté (2 régressions : reprise de
+compteur sur même port, reset après TTL) — **218 tests OK**.

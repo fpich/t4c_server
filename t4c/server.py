@@ -39,6 +39,13 @@ class T4CServerProtocol(asyncio.DatagramProtocol):
         self.sessions: dict[Address, ClientSession] = {}
         # Fragments UDP en cours de réassemblage : (addr, group) -> {parts, created}.
         self._fragments: dict[tuple, dict] = {}
+        # Mémoire des séquences TX par adresse client : quand une session expire
+        # et qu'un client se reconnecte depuis le même port UDP, le client
+        # ignore les nouveaux paquets SAFE dont le seq collisionne avec un seq
+        # déjà acquitté (il renvoie l'ACK de l'ancien paquet). On continue donc
+        # le compteur TX là où il s'était arrêté pour cette adresse.
+        self._tx_seq_memory: dict[Address, tuple[int, float]] = {}
+        self._tx_seq_memory_ttl = 600.0
         # Compteur global d'unit IDs : DOIT être unique par personnage en monde.
         # Un compteur par session donnait le même ID (1) à tous les joueurs —
         # le client destinataire d'un OBJECT_MOVED le reconnaissait comme
@@ -138,6 +145,11 @@ class T4CServerProtocol(asyncio.DatagramProtocol):
         session = self.sessions.get(addr)
         if session is None:
             session = ClientSession(address=addr)
+            # Reprise du compteur TX pour cette adresse (cf. _tx_seq_memory).
+            prev = self._tx_seq_memory.get(addr)
+            now = time.monotonic()
+            if prev is not None and now - prev[1] < self._tx_seq_memory_ttl:
+                session.next_send_sequence = prev[0]
             self.sessions[addr] = session
             log.info("nouveau client UDP %s:%d", *addr)
 
@@ -348,6 +360,7 @@ class T4CServerProtocol(asyncio.DatagramProtocol):
         else:
             sequence = session.next_send_sequence
             session.next_send_sequence = (sequence + 1) & 0xFFFFFFFF
+            self._tx_seq_memory[address] = (session.next_send_sequence, time.monotonic())
 
         app_datagram = writer.to_datagram(seed=seed)
         wire_datagram = encode_transport(

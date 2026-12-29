@@ -262,16 +262,28 @@ def _match_single(result: ScenarioResult, py: list[Reply], orig: list[Reply], pi
     result.orig = orig_r
 
 
-def scenario_login(probe_py: Probe, probe_orig: Probe, account: str, password: str, char_name: str = "") -> ScenarioResult:
-    """14 REGISTER_ACCOUNT : u8 len+account, u8 len+password, i16, i16."""
-    r = ScenarioResult("14_login")
-    body = bytes([len(account)]) + account.encode() + bytes([len(password)]) + password.encode() + struct.pack(">hh", 0, 0)
-    for p in (probe_py, probe_orig):
-        p.send_request(int(PacketID.REGISTER_ACCOUNT), body)
-    replies = {p: p.collect(time.monotonic() + 5.0) for p in (probe_py, probe_orig)}
-    _match_single(r, replies[probe_py], replies[probe_orig], int(PacketID.REGISTER_ACCOUNT),
-                  lambda name, a, b: compare_prefix_result(name, a, b, "message possiblement localisé"))
-    return r
+def scenario_login(probe_py: Probe, probe_orig: Probe, account: str, password: str, char_name: str = "") -> list[ScenarioResult]:
+    """14 REGISTER_ACCOUNT : les 3 cas capturés sur l'original 1.25
+    (succès, mot de passe faux, compte inconnu), comparés au byte près.
+    Une sonde neuve par cas (port source différent) pour éviter tout
+    état de session d'un cas à l'autre."""
+    results = []
+    cases = [
+        ("14_login_ok", account, password),
+        ("14_login_bad_password", account, password + "_faux"),
+        ("14_login_unknown_account", account + "_inconnu", password),
+    ]
+    for name, acc, pw in cases:
+        r = ScenarioResult(name)
+        body = bytes([len(acc)]) + acc.encode() + bytes([len(pw)]) + pw.encode() + struct.pack(">hh", 0, 0)
+        py = Probe(probe_py.host, probe_py.port)
+        orig = Probe(probe_orig.host, probe_orig.port)
+        for p in (py, orig):
+            p.send_request(int(PacketID.REGISTER_ACCOUNT), body)
+        replies = {p: p.collect(time.monotonic() + 5.0) for p in (py, orig)}
+        _match_single(r, replies[py], replies[orig], int(PacketID.REGISTER_ACCOUNT), compare_exact)
+        results.append(r)
+    return results
 
 
 def scenario_create(probe_py: Probe, probe_orig: Probe, account: str, password: str, char_name: str) -> ScenarioResult:
@@ -393,12 +405,14 @@ def main() -> int:
             py = Probe(args.python_host, args.python_port)
             orig = Probe(args.orig_host, args.orig_port)
             res = SCENARIOS[name](py, orig, args.account, args.password, char_name)
-            results.append(res)
         else:
             # Les 4 scénarios pré-session sont indépendants : un probe par serveur.
             py = Probe(args.python_host, args.python_port)
             orig = Probe(args.orig_host, args.orig_port)
             res = SCENARIOS[name](py, orig, char_name)
+        if isinstance(res, list):
+            results.extend(res)
+        else:
             results.append(res)
 
     print("\n=== bilan ===")

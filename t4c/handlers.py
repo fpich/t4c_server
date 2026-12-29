@@ -153,18 +153,21 @@ def _ensure_consumed(reader: PacketReader, packet_id: int) -> None:
 async def handle_register_account(
     server: "T4CServerProtocol", session: "ClientSession", packet: DecodedPacket
 ) -> None:
-    """Request 14: account authentication/registration handshake.
+    """Request 14: account authentication (pas d'inscription).
 
     Confirmed request body:
         u8 account_len, account bytes,
         u8 password_len, password bytes,
         i16 field_1, i16 field_2
 
-    Confirmed response body:
-        u8 result, CString message
+    Confirmed response body (capturé sur le fil du binaire original 1.25) :
+        u8 result, u16 BE len, message cp1252
+      - succès (compte+mot de passe valides) : result 0, "Bienvenue à Prophétie!"
+      - compte existant, mot de passe faux   : result 1, "Connexion refusée (mot de passe incorrect?)."
+      - compte inconnu (ou vide)             : result 1, "Cet utilisateur n'existe pas ou est invalide."
 
-    The original account backend can be ODBC/RADIUS.  For protocol bring-up we
-    deliberately replace it with a local development authenticator.
+    L'original n'auto-inscrit PAS les comptes inconnus sur ce paquet :
+    l'authentification se fait contre la table T4Cusers de la base ODBC.
     """
     session.auth_requests += 1
     reader = PacketReader(packet.body)
@@ -179,22 +182,35 @@ async def handle_register_account(
 
     _ensure_consumed(reader, packet.packet_id)
     cfg = server.config
+    # Messages exacts du binaire original 1.25 (capturés sur le fil, cp1252).
+    MSG_WELCOME = "Bienvenue à Prophétie!"
+    MSG_BAD_PASSWORD = "Connexion refusée (mot de passe incorrect?)."
+    MSG_UNKNOWN_ACCOUNT = "Cet utilisateur n'existe pas ou est invalide."
+
     if server.persistence is not None and account:
-        # Authentification réelle : compte inconnu -> inscription (14 fait les
-        # deux, comme l'original) ; compte connu -> vérification du hash.
-        if server.persistence.account_exists(account):
-            accepted = server.persistence.check_password(account, password)
+        # Authentification réelle contre T4Cusers, comme l'original : pas
+        # d'auto-inscription, un compte inconnu est refusé.
+        if not server.persistence.account_exists(account):
+            result, message = 1, MSG_UNKNOWN_ACCOUNT
+        elif not server.persistence.check_password(account, password):
+            result, message = 1, MSG_BAD_PASSWORD
         else:
-            accepted = server.persistence.register_account(account, password)
+            result, message = 0, MSG_WELCOME
+    elif not account:
+        result, message = 1, MSG_UNKNOWN_ACCOUNT
+    elif cfg.accept_any_login:
+        # Mode dev sans base : tout compte non vide est accepté.
+        result, message = 0, MSG_WELCOME
+    elif account != cfg.account:
+        result, message = 1, MSG_UNKNOWN_ACCOUNT
+    elif password != cfg.password:
+        result, message = 1, MSG_BAD_PASSWORD
     else:
-        accepted = bool(account) and (
-            cfg.accept_any_login or (account == cfg.account and password == cfg.password)
-        )
+        result, message = 0, MSG_WELCOME
 
     response = PacketWriter(PacketID.REGISTER_ACCOUNT)
-    if accepted:
-        # In the original auth path, result 0 is the agreement/success branch.
-        response.write_u8(0).write_text("Authentification acceptée.")
+    response.write_u8(result).write_text(message)
+    if result == 0:
         session.state = SessionState.AUTHENTICATED
         session.account = account
         session.client_field_1 = field_1
@@ -207,9 +223,7 @@ async def handle_register_account(
             field_2,
         )
     else:
-        # The original code uses result 1 for an account/load failure path.
-        response.write_u8(1).write_text("Compte ou mot de passe invalide.")
-        log.info("AUTH compte refusé=%r client=%s", account, session.address)
+        log.info("AUTH compte refusé=%r client=%s (%s)", account, session.address, message)
 
     server.send_packet(session.address, response)
 

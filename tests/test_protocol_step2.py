@@ -57,7 +57,8 @@ class Step2Tests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply.packet_id, 14)
         reader = PacketReader(reply.body)
         self.assertEqual(reader.read_u8(), 0)
-        self.assertIn("accept", reader.read_text().lower())
+        # Message exact capturé sur le fil du binaire original 1.25.
+        self.assertEqual(reader.read_text(), "Bienvenue à Prophétie!")
 
     async def test_login_rejects_wrong_credentials_in_strict_mode(self):
         server = CaptureServer(
@@ -79,6 +80,69 @@ class Step2Tests(unittest.IsolatedAsyncioTestCase):
         reply = decode_server_reply(server.sent[0][1])
         reader = PacketReader(reply.body)
         self.assertEqual(reader.read_u8(), 1)
+        # Message exact de l'original pour un mot de passe faux.
+        self.assertEqual(reader.read_text(), "Connexion refusée (mot de passe incorrect?).")
+
+    async def test_login_rejects_unknown_account_in_strict_mode(self):
+        server = CaptureServer(
+            ServerConfig(accept_any_login=False, account="demo", password="pass")
+        )
+        session = ClientSession(("127.0.0.1", 12345))
+        request = PacketWriter(14)
+        request.write_pascal_u8_text("inconnu")
+        request.write_pascal_u8_text("x")
+        request.write_i16(0).write_i16(0)
+        decoded = decode_datagram(request.to_datagram(seed=9))
+
+        await server.dispatcher.dispatch(server, session, decoded)
+        self.assertEqual(session.state, SessionState.NEW)
+        reply = decode_server_reply(server.sent[0][1])
+        reader = PacketReader(reply.body)
+        self.assertEqual(reader.read_u8(), 1)
+        self.assertEqual(reader.read_text(), "Cet utilisateur n'existe pas ou est invalide.")
+
+    async def test_login_persistence_never_auto_registers(self):
+        # Fidélité original : avec une base, le paquet 14 n'inscrit pas les
+        # comptes inconnus — il les refuse.
+        server = CaptureServer(ServerConfig(database_path=":memory:"))
+        session = ClientSession(("127.0.0.1", 12345))
+        request = PacketWriter(14)
+        request.write_pascal_u8_text("nouveau")
+        request.write_pascal_u8_text("pw")
+        request.write_i16(0).write_i16(0)
+        decoded = decode_datagram(request.to_datagram(seed=10))
+
+        await server.dispatcher.dispatch(server, session, decoded)
+        self.assertEqual(session.state, SessionState.NEW)
+        reply = decode_server_reply(server.sent[0][1])
+        reader = PacketReader(reply.body)
+        self.assertEqual(reader.read_u8(), 1)
+        self.assertEqual(reader.read_text(), "Cet utilisateur n'existe pas ou est invalide.")
+        self.assertFalse(server.persistence.account_exists("nouveau"))
+
+    async def test_login_persistence_checks_password(self):
+        server = CaptureServer(ServerConfig(database_path=":memory:"))
+        server.persistence.register_account("alice", "secret")
+        session = ClientSession(("127.0.0.1", 12345))
+
+        async def login(password):
+            request = PacketWriter(14)
+            request.write_pascal_u8_text("alice")
+            request.write_pascal_u8_text(password)
+            request.write_i16(0).write_i16(0)
+            await server.dispatcher.dispatch(
+                server, session, decode_datagram(request.to_datagram(seed=11))
+            )
+            reader = PacketReader(decode_server_reply(server.sent[-1][1]).body)
+            return reader.read_u8(), reader.read_text()
+
+        result, message = await login("faux")
+        self.assertEqual((result, message), (1, "Connexion refusée (mot de passe incorrect?)."))
+        self.assertEqual(session.state, SessionState.NEW)
+
+        result, message = await login("secret")
+        self.assertEqual((result, message), (0, "Bienvenue à Prophétie!"))
+        self.assertEqual(session.state, SessionState.AUTHENTICATED)
 
     async def test_motd_response(self):
         server = CaptureServer(ServerConfig(motd="Bonjour T4C"))

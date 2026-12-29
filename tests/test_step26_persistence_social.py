@@ -71,12 +71,19 @@ class AuthTests(unittest.IsolatedAsyncioTestCase):
     def tearDown(self):
         self.persistence.close()
 
-    async def test_new_account_is_registered_with_hashed_password(self):
+    async def test_unknown_account_is_refused_not_registered(self):
+        # Fidélité original 1.25 (capturé sur le fil) : le paquet 14
+        # n'auto-inscrit PAS — un compte inconnu est refusé et reste absent
+        # de la base.
         await self.dispatcher.dispatch(self.server, self.session, auth_packet("nouveau", "secret"))
         reply = [w for a, w in self.server.sent if w.packet_id == 14][0]
-        self.assertEqual(reply.body[0], 0)  # accepté
-        self.assertTrue(self.persistence.account_exists("nouveau"))
-        # Le mot de passe n'est pas stocké en clair.
+        self.assertEqual(reply.body[0], 1)  # refusé
+        self.assertFalse(self.persistence.account_exists("nouveau"))
+
+    async def test_registered_account_password_is_hashed(self):
+        # L'inscription passe par l'API persistance (hors paquet 14) ; le mot
+        # de passe n'est pas stocké en clair.
+        self.persistence.register_account("nouveau", "secret")
         row = self.persistence._db.execute(
             "SELECT Password FROM T4Cusers WHERE Account='nouveau'"
         ).fetchone()

@@ -85,6 +85,9 @@ def parse_ingame_stats(body):
 class StatsPersistenceTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.persistence = Persistence(":memory:")
+        # Le paquet 14 n'auto-inscrit plus (fidélité original) : le compte
+        # doit exister en base avant le login.
+        self.persistence.register_account("acc", "pw")
         self.server = FakeServer(persistence=self.persistence)
         self.dispatcher = PacketDispatcher()
         self.session = ClientSession(("127.0.0.1", 5000))

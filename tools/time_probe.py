@@ -22,10 +22,12 @@ def main() -> int:
     print("horodate locale (UTC) -> réponse paquet 45")
     for i in range(n):
         p.send_request(int(PacketID.GET_TIME))
+        # Horodatage à l'envoi : collect() attend la fenêtre complète.
+        sent_at = time.time()
         replies = p.collect(time.monotonic() + 3)
         for r in replies:
             if r.packet_id == int(PacketID.GET_TIME):
-                print(f"{time.time():.3f}  {r.body.hex(' ')}")
+                print(f"{sent_at:.3f}  {r.body.hex(' ')}")
         if i < n - 1:
             time.sleep(interval)
     return 0

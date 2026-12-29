@@ -46,9 +46,21 @@ def test_carry_chain_matches_binary_bounds():
     # 3600 secondes -> hour 7->8.
     gt = clock.now(at=3600.0)
     assert (gt.hour, gt.minute, gt.second) == (8, 0, 0)
-    # 17h00 (10h après le seed) puis jour complet : day 2->3, hour wrap 24->0.
+    # 17h après le seed (07:00) = minuit franchi, puis un jour complet :
+    # deux minuits franchis → day 2→4, hour 0 (Hour==24→0/Day++).
     gt = clock.now(at=(24 - 7) * 3600 + 86400)
-    assert (gt.hour, gt.day) == (0, 3)
+    assert (gt.hour, gt.day) == (0, 4)
+
+
+def test_day_boundary_carries_hour_wrap():
+    # Régression portage jour/nuit : le seed 07:00:00 day 2 + 17h (61200 s
+    # de jeu) franchit le premier minuit → Hour==24→0/Day++ : day 3, 00:00:00.
+    clock = GameClock(epoch=0.0, rate=1.0)
+    gt = clock.now(at=61200.0)
+    assert (gt.hour, gt.minute, gt.second, gt.day) == (0, 0, 0, 3)
+    # Un tick de moins : 23:59:59, encore day 2.
+    gt2 = clock.now(at=61199.0)
+    assert (gt2.hour, gt2.minute, gt2.second, gt2.day) == (23, 59, 59, 2)
 
 
 def test_week_and_month_rollovers():

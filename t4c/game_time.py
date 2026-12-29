@@ -82,16 +82,18 @@ class GameClock:
         if ticks < 0:
             ticks = 0
         seed_second, seed_minute, seed_hour, seed_day, seed_week, seed_month, seed_year = self._seed
-        # La chaîne de portage est linéaire : les champs bas (second/minute/
-        # hour) dérivent des secondes dans la journée, les champs hauts
-        # (day/week/month/year) des jours écoulés depuis le seed.
-        total_seconds = ticks
+        # La chaîne de portage est linéaire : le temps du seed (hour/minute/
+        # second) est ajouté aux ticks, puis Hour==24→0/Day++ signifie que le
+        # day compte les minuits franchis depuis le seed — sans quoi le jour
+        # ne s'incrémenterait pas quand l'heure wrappe après le seed du matin.
+        seed_seconds_of_day = seed_hour * 3600 + seed_minute * 60 + seed_second
+        total_seconds = seed_seconds_of_day + ticks
         days_offset = total_seconds // SECONDS_PER_DAY
         seconds_in_day = total_seconds % SECONDS_PER_DAY
         return GameTime(
-            second=(seed_second + seconds_in_day) % 60,
-            minute=(seed_minute + seconds_in_day // 60) % 60,
-            hour=(seed_hour + seconds_in_day // 3600) % 24,
+            second=seconds_in_day % 60,
+            minute=(seconds_in_day // 60) % 60,
+            hour=seconds_in_day // 3600,
             day=(seed_day + days_offset) % DAYS_PER_WEEK,
             week=(seed_week + days_offset // DAYS_PER_WEEK) % 4,
             month=(seed_month + days_offset // DAYS_PER_MONTH) % 12,

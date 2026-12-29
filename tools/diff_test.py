@@ -143,10 +143,12 @@ def compare_exact(name: str, a: bytes, b: bytes) -> tuple[bool, list[str]]:
 
 
 def compare_time(name: str, a: bytes, b: bytes) -> tuple[bool, list[str]]:
-    """Paquet 45 : 6×u8 (se, min, h, jour-semaine, jour, mois) + u16 BE année.
+    """Paquet 45 : 6×u8 (se, min, h, week, day, mois) + u16 BE année.
 
-    Les champs temps varient d'une réponse à l'autre ; on exige la même
-    longueur, la même année et des champs plausibles.
+    Les deux requêtes partent à quelques ms d'intervalle : on compare les
+    secondes dans la journée (tolérance ±2 s de jeu, différence wrapped à
+    minuit) et l'égalité exacte des champs calendaires. Une comparaison
+    champ à champ à ±1 masquerait un retard d'exactement une minute.
     """
     notes = []
     if len(a) != len(b):
@@ -159,10 +161,17 @@ def compare_time(name: str, a: bytes, b: bytes) -> tuple[bool, list[str]]:
     if ya != yb:
         notes.append(f"time : années {ya} vs {yb}")
         return False, notes
-    for i, (va, vb) in enumerate(zip(a[:6], b[:6])):
-        if abs(va - vb) > 1:
-            notes.append(f"time : champ {i} écarté {va} vs {vb}")
-            return False, notes
+    if a[3:6] != b[3:6]:
+        notes.append(f"time : semaine/jour/mois {a[3:6].hex(' ')} vs {b[3:6].hex(' ')}")
+        return False, notes
+    sod_a = a[0] + 60 * a[1] + 3600 * a[2]
+    sod_b = b[0] + 60 * b[1] + 3600 * b[2]
+    diff = (sod_a - sod_b) % 86400
+    if diff > 43200:
+        diff -= 86400
+    if abs(diff) > 2:
+        notes.append(f"time : secondes dans la journée {sod_a} vs {sod_b} (écart {diff:+d} s)")
+        return False, notes
     return True, notes
 
 

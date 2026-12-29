@@ -50,7 +50,7 @@ class Reply:
 @dataclass
 class ScenarioResult:
     name: str
-    ok: bool
+    ok: bool = False
     py: list[Reply] = field(default_factory=list)
     orig: list[Reply] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -246,14 +246,14 @@ def _match_single(result: ScenarioResult, py: list[Reply], orig: list[Reply], pi
         result.notes.append(f"Python : paquets extra {extra_py}")
     if extra_orig:
         result.notes.append(f"Original : paquets extra {extra_orig}")
-    ok, notes = cmp(py_r[0].body, orig_r[0].body)
+    ok, notes = cmp(result.name, py_r[0].body, orig_r[0].body)
     result.ok = ok
     result.notes.extend(notes)
     result.py = py_r
     result.orig = orig_r
 
 
-def scenario_login(probe_py: Probe, probe_orig: Probe, account: str, password: str) -> ScenarioResult:
+def scenario_login(probe_py: Probe, probe_orig: Probe, account: str, password: str, char_name: str = "") -> ScenarioResult:
     """14 REGISTER_ACCOUNT : u8 len+account, u8 len+password, i16, i16."""
     r = ScenarioResult("14_login")
     body = bytes([len(account)]) + account.encode() + bytes([len(password)]) + password.encode() + struct.pack(">hh", 0, 0)
@@ -261,7 +261,7 @@ def scenario_login(probe_py: Probe, probe_orig: Probe, account: str, password: s
         p.send_request(int(PacketID.REGISTER_ACCOUNT), body)
     replies = {p: p.collect(time.monotonic() + 5.0) for p in (probe_py, probe_orig)}
     _match_single(r, replies[probe_py], replies[probe_orig], int(PacketID.REGISTER_ACCOUNT),
-                  lambda a, b: compare_prefix_result("14_login", a, b, "message possiblement localisé"))
+                  lambda name, a, b: compare_prefix_result(name, a, b, "message possiblement localisé"))
     return r
 
 
@@ -280,7 +280,7 @@ def scenario_create(probe_py: Probe, probe_orig: Probe, account: str, password: 
         p.send_request(int(PacketID.CREATE_PLAYER), create)
     replies = {p: p.collect(time.monotonic() + 5.0) for p in (probe_py, probe_orig)}
     _match_single(r, replies[probe_py], replies[probe_orig], int(PacketID.CREATE_PLAYER),
-                  lambda a, b: compare_prefix_result("25_create", a, b, "stats aléatoires"))
+                  lambda name, a, b: compare_prefix_result(name, a, b, "stats aléatoires"))
     return r
 
 
@@ -295,7 +295,7 @@ def scenario_enter(probe_py: Probe, probe_orig: Probe, account: str, password: s
         p.send_request(int(PacketID.PUT_PLAYER_IN_GAME), enter)
     replies = {p: p.collect(time.monotonic() + 6.0) for p in (probe_py, probe_orig)}
     _match_single(r, replies[probe_py], replies[probe_orig], int(PacketID.PUT_PLAYER_IN_GAME),
-                  lambda a, b: compare_prefix_result("13_enter", a, b, "stats/monde"))
+                  lambda name, a, b: compare_prefix_result(name, a, b, "stats/monde"))
     return r
 
 
@@ -363,7 +363,7 @@ def main() -> int:
     parser.add_argument("--account", default="diffprobe")
     parser.add_argument("--password", default="diffprobe")
     parser.add_argument("--char-name", default=None, help="nom de perso unique par défaut (DiffProbe<NN>)")
-    parser.add_argument("--only", default="66_motd,91_patch,65_version,45_time",
+    parser.add_argument("--only", default="motd,patch,version,time",
                         help="scénarios séparés par des virgules (motd,patch,version,time,login,create,enter,chat)")
     parser.add_argument("--json", default=None, help="chemin du rapport JSON")
     args = parser.parse_args()
@@ -389,7 +389,7 @@ def main() -> int:
             # Les 4 scénarios pré-session sont indépendants : un probe par serveur.
             py = Probe(args.python_host, args.python_port)
             orig = Probe(args.orig_host, args.orig_port)
-            res = SCENARIOS[name](py, orig, args.account, args.password, char_name)
+            res = SCENARIOS[name](py, orig, char_name)
             results.append(res)
 
     print("\n=== bilan ===")

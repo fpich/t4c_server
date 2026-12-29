@@ -9,6 +9,7 @@ import time
 from .codec import DecodedPacket, PacketWriter, T4CProtocolError, decode_datagram
 from .characters import CharacterStore
 from .persistence import Persistence
+from .game_time import GameClock
 from .config import ServerConfig
 from .handlers import PacketDispatcher
 from .maps import WorldMap
@@ -62,6 +63,9 @@ class T4CServerProtocol(asyncio.DatagramProtocol):
                     self.characters._by_account.setdefault(account.casefold(), []).append(character)
         # Carte/collisions (PLAN 2.1) : grille de passabilité par monde.
         self.world_map = WorldMap(getattr(config, "maps_dir", None) if config else None)
+        # Horloge de jeu (paquet 45) : seed figé du binaire original + rate
+        # recalibrable au démarrage (--game-epoch/--game-rate).
+        self.game_clock = GameClock(epoch=self.config.game_epoch, rate=self.config.game_rate)
 
     def persistence_accounts(self) -> dict[str, list]:
         if self.persistence is None:

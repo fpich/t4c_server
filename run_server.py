@@ -35,6 +35,12 @@ def parse_args() -> argparse.Namespace:
         help="dossier des grilles de collision world<id>.csv (vide/absent = tout franchissable)",
     )
     parser.add_argument("--debug", action="store_true", help="enable debug logging")
+    parser.add_argument("--game-epoch", type=float, default=None,
+                        help="instant (time.time()) du seed de l'horloge de jeu ; None = au démarrage")
+    parser.add_argument("--game-rate", type=float, default=20.0,
+                        help="ticks de jeu par seconde réelle (boucle originale ~20 Hz)")
+    parser.add_argument("--endpoint", action="append", default=[], metavar="HOST:PORT",
+                        help="serveur secondaire annoncé dans le paquet 65 (répétable)")
     return parser.parse_args()
 
 
@@ -55,8 +61,17 @@ async def main() -> None:
         default_language=args.default_language,
         database_path=args.database,
         maps_dir=args.maps_dir or None,
+        game_epoch=args.game_epoch,
+        game_rate=args.game_rate,
     )
     config.patch_info_1 = args.patch_info_1
+    from t4c.config import ServerEndpoint
+
+    for spec in args.endpoint:
+        host, _, port = spec.rpartition(":")
+        if not host or not port.isdigit():
+            raise SystemExit(f"--endpoint attend HOST:PORT, reçu {spec!r}")
+        config.server_endpoints.append(ServerEndpoint(host=host, port=int(port)))
 
     # PNJ de développement près de la position de départ (LightHaven).
     # Apparences créatures : zone d'init client 0x501F00+ (cf. docs RE).

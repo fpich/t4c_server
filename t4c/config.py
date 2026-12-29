@@ -56,3 +56,8 @@ class ServerConfig:
     maps_dir: str | None = None
     # PLAN 5.3 : mouvements max par seconde (fenêtre glissante) avant d'ignorer.
     max_moves_per_second: int = 10
+    # Horloge de jeu (paquet 45, cf. t4c/game_time.py : IncTime @ 0x488AF0,
+    # boucle 0x472200 ~20 Hz). game_epoch = instant du seed (time.time()) ;
+    # None = epoch au démarrage. game_rate = ticks de jeu par seconde réelle.
+    game_epoch: float | None = None
+    game_rate: float = 20.0

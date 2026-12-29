@@ -219,18 +219,20 @@ async def handle_get_time(
 ) -> None:
     """Request 45: server/game time query.
 
-    The original reply writes six byte-sized fields followed by a short year:
-    second, minute, hour, week/day marker, day, month, year.
+    Réponse de l'original (décodage IncTime @ 0x488AF0, échantillon fil
+    ``0c 32 0e 00 02 06 07 cd``) : six champs u8 puis l'année en u16 BE, dans
+    l'ordre sec, min, hour, **week**, day, month, year — horloge de jeu du
+    binaire (seed 2 juillet 1997 07:00:00, ~20 Hz), pas l'heure système.
     """
-    now = datetime.now()
+    sec, minute, hour, week, day, month, year = server.game_clock.wire_fields()
     response = PacketWriter(PacketID.GET_TIME)
-    response.write_u8(now.second)
-    response.write_u8(now.minute)
-    response.write_u8(now.hour)
-    response.write_u8(now.weekday())
-    response.write_u8(now.day)
-    response.write_u8(now.month)
-    response.write_i16(now.year)
+    response.write_u8(sec)
+    response.write_u8(minute)
+    response.write_u8(hour)
+    response.write_u8(week)
+    response.write_u8(day)
+    response.write_u8(month)
+    response.write_u16(year & 0xFFFF)
     server.send_packet(session.address, response)
 
 
